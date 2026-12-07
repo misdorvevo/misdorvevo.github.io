@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { doc, getDoc, updateDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { doc, updateDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { auth } from '@/lib/firebase';
 import Link from 'next/link';
@@ -39,7 +39,7 @@ interface SamplePack {
   files: SampleFile[];
   coverImage?: string;
   uploaderName: string;
-  uploaderUid: string;
+  uploaderUid?: string;
   createdAt: Date;
   likes: string[];
 }
@@ -211,7 +211,9 @@ export default function PackDetail() {
           <div className="flex-1 p-8 flex flex-col justify-between">
             <div>
               <h1 className="text-5xl font-bold text-white mb-4">{pack.name}</h1>
-              <p className="text-brand-500 font-semibold mb-6">by <Link href={'/users/' + pack.uploaderUid} className="hover:underline">{pack.uploaderName}</Link></p>
+              <p className="text-brand-500 font-semibold mb-6">
+                by {pack.uploaderUid ? <Link href={'/users/' + pack.uploaderUid} className="hover:underline">{pack.uploaderName}</Link> : pack.uploaderName}
+              </p>
               <p className="text-gray-300 text-lg leading-relaxed mb-4">{pack.description}</p>
               <div className="flex gap-4 text-sm text-gray-400">
                 <span className="bg-gray-800 px-3 py-1 rounded-lg font-semibold text-brand-500">

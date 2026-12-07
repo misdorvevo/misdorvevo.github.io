@@ -79,7 +79,7 @@ export default function Upload() {
     }
   };
 
-  const updateFileMetadata = (index: number, field: keyof FileMetadata, value: any) => {
+  const updateFileMetadata = <K extends keyof FileMetadata>(index: number, field: K, value: FileMetadata[K]) => {
     const updated = [...fileMetadata];
     updated[index] = { ...updated[index], [field]: value };
     setFileMetadata(updated);
@@ -106,7 +106,7 @@ export default function Upload() {
 
     setUploading(true);
     try {
-      const uploadedFiles: any[] = [];
+      const uploadedFiles: (Omit<FileMetadata, 'file'> & { url: string })[] = [];
       let coverImageUrl = '';
 
       // Upload cover image if provided

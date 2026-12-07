@@ -21,7 +21,6 @@ Co-Drop is a social network for music producers built around sharing samples. In
   - The timer starts when the creator starts the battle, using a server timestamp so everyone sees the same countdown.
   - Samples download and submissions open only while the timer runs; one submission per person.
 - **Profiles and messaging:** bios, links, avatars, privacy controls and direct messages.
-- **Journey map:** a guided path through the site's sound-making ideas.
 - **Google and GitHub sign-in** with a sample-license agreement at signup.
 
 ## Tech stack

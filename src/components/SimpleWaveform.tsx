@@ -10,14 +10,15 @@ export default function SimpleWaveform({ audioUrl, isPlaying }: SimpleWaveformPr
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationRef = useRef<number | null>(null);
   const audioBufferRef = useRef<AudioBuffer | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Fetch and decode audio
   useEffect(() => {
     let cancelled = false;
     async function fetchAndDecode() {
       try {
-        const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+        const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioContextClass) throw new Error('Audio is not supported in this browser');
+        const ctx = new AudioContextClass();
         const res = await fetch(audioUrl);
         if (!res.ok) {
           throw new Error(`HTTP ${res.status} ${res.statusText}`);
@@ -28,14 +29,14 @@ export default function SimpleWaveform({ audioUrl, isPlaying }: SimpleWaveformPr
           audioBufferRef.current = audioBuffer;
           drawWaveform(audioBuffer);
         }
-      } catch (e: any) {
+      } catch (e: unknown) {
         if (canvasRef.current) {
           const ctx = canvasRef.current.getContext('2d');
           if (ctx) {
             ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
             ctx.fillStyle = '#f87171';
             ctx.font = '12px sans-serif';
-            const msg = e && e.message ? e.message : String(e);
+            const msg = e instanceof Error ? e.message : String(e);
             ctx.fillText('Could not load waveform', 10, 20);
             ctx.fillText(msg, 10, 36);
           }
@@ -46,7 +47,6 @@ export default function SimpleWaveform({ audioUrl, isPlaying }: SimpleWaveformPr
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line
   }, [audioUrl]);
 
   // Draw waveform
@@ -84,8 +84,8 @@ export default function SimpleWaveform({ audioUrl, isPlaying }: SimpleWaveformPr
       drawWaveform(audioBufferRef.current);
       return;
     }
-    let start = performance.now();
-    let duration = audioBufferRef.current.duration;
+    const start = performance.now();
+    const duration = audioBufferRef.current.duration;
     function animate() {
       if (!canvasRef.current || !audioBufferRef.current) return;
       drawWaveform(audioBufferRef.current);

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { auth } from '@/lib/firebase';
 import Link from 'next/link';
@@ -91,7 +91,7 @@ export default function MyPacks() {
 
         {packs.length === 0 ? (
           <div className="text-center text-gray-400 py-12">
-            <p className="mb-4">You haven't uploaded any packs yet.</p>
+            <p className="mb-4">You haven&apos;t uploaded any packs yet.</p>
             <Link href="/upload" className="text-brand-500 hover:text-brand-400 underline">
               Upload your first pack
             </Link>
