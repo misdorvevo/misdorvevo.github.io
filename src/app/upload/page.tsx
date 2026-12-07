@@ -1,13 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { collection, addDoc, DocumentReference } from 'firebase/firestore';
+import { collection, addDoc } from 'firebase/firestore';
 import { storage, db, auth } from '@/lib/firebase';
 import { useRouter } from 'next/navigation';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import Link from 'next/link';
 
 interface FileMetadata {
+  id: number;
   file: File;
   name: string;
   genre: string;
@@ -24,6 +26,13 @@ const KEY_OPTIONS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#',
 const INSTRUMENT_OPTIONS = [
   'Sample', 'Synthesizer', 'Keys and Piano', 'Noise', 'Drums', 'Percussion', 'Bass', 'Guitar', 'Strings', 'Brass', 'Woodwinds', 'Vocal', 'FX', 'Pluck', 'Pad', 'Lead', 'Arp', 'Bell', 'Mallet', 'Organ', 'Accordion', 'Flute', 'Saxophone', 'Trumpet', 'Violin', 'Cello', 'Clarinet', 'Oboe', 'Harp', 'Kalimba', 'Steel Drum', '808', 'Kick', 'Snare', 'Hi-Hat', 'Clap', 'Rim', 'Tom', 'Cymbal', 'Shaker', 'Tambourine', 'Other'
 ];
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+const fieldClass = 'w-full rounded-xl border border-gray-700 bg-black/40 px-4 py-3 text-sm text-white placeholder:text-gray-500 focus:border-brand-400';
+const labelClass = 'mb-2 block text-sm font-semibold text-gray-200';
+
+function formatFileSize(bytes: number) {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export default function Upload() {
   const [fileMetadata, setFileMetadata] = useState<FileMetadata[]>([]);
@@ -32,8 +41,13 @@ export default function Upload() {
   const [description, setDescription] = useState('');
   const [uploading, setUploading] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [imagePreview, setImagePreview] = useState<string>('');
+  const [imagePreview, setImagePreview] = useState('');
   const [newPackId, setNewPackId] = useState<string | null>(null);
+  const [fileError, setFileError] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const nextFileId = useRef(0);
   const router = useRouter();
 
   useEffect(() => {
@@ -47,77 +61,82 @@ export default function Upload() {
     return () => unsubscribe();
   }, [router]);
 
+  useEffect(() => () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
+
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (!file.type.startsWith('image/') || file.size >= MAX_FILE_SIZE) {
+        setUploadError('Choose an image smaller than 100 MB for your cover.');
+        e.target.value = '';
+        return;
+      }
+      setUploadError('');
       setCoverImage(file);
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setImagePreview(event.target?.result as string);
-      };
-      reader.readAsDataURL(file);
+      setImagePreview(URL.createObjectURL(file));
     }
+    e.target.value = '';
   };
 
-  const handleFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files) {
-      const newMetadata: FileMetadata[] = [];
-      for (let i = 0; i < files.length; i++) {
-        newMetadata.push({
-          file: files[i],
-          name: files[i].name.replace(/\.[^/.]+$/, ''),
-          genre: '',
-          type: 'one-shot',
-          key: '',
-          bpm: '',
-          emotions: [],
-          instrument: '',
-        });
-      }
+  const addFiles = (files: FileList | File[]) => {
+    if (uploading) return;
+    const selected = Array.from(files);
+    const rejected = selected.filter(file => !file.type.startsWith('audio/') || file.size >= MAX_FILE_SIZE);
+    const accepted = selected.filter(file => file.type.startsWith('audio/') && file.size < MAX_FILE_SIZE);
+    setFileError(rejected.length ? `Could not add ${rejected.map(file => file.name).join(', ')}. Choose audio files smaller than 100 MB.` : '');
+    if (accepted.length) {
+      const newMetadata: FileMetadata[] = accepted.map(file => ({
+        id: nextFileId.current++,
+        file,
+        name: file.name.replace(/\.[^/.]+$/, ''),
+        genre: '',
+        type: 'one-shot',
+        key: '',
+        bpm: '',
+        emotions: [],
+        instrument: '',
+      }));
       setFileMetadata(prev => [...prev, ...newMetadata]);
     }
   };
 
+  const handleFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) addFiles(e.target.files);
+    e.target.value = '';
+  };
+
   const updateFileMetadata = <K extends keyof FileMetadata>(index: number, field: K, value: FileMetadata[K]) => {
-    const updated = [...fileMetadata];
-    updated[index] = { ...updated[index], [field]: value };
-    setFileMetadata(updated);
+    setFileMetadata(prev => prev.map((item, i) => i === index ? { ...item, [field]: value } : item));
   };
 
   const toggleEmotion = (index: number, emotion: string) => {
-    const updated = [...fileMetadata];
-    const emotions = updated[index].emotions;
-    if (emotions.includes(emotion)) {
-      emotions.splice(emotions.indexOf(emotion), 1);
-    } else {
-      emotions.push(emotion);
-    }
-    setFileMetadata(updated);
-  };
-
-  const removeFile = (index: number) => {
-    setFileMetadata(fileMetadata.filter((_, i) => i !== index));
+    setFileMetadata(prev => prev.map((item, i) => i !== index ? item : {
+      ...item,
+      emotions: item.emotions.includes(emotion) ? item.emotions.filter(value => value !== emotion) : [...item.emotions, emotion],
+    }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (fileMetadata.length === 0 || !user) return;
 
+    setUploadError('');
     setUploading(true);
     try {
-      const uploadedFiles: (Omit<FileMetadata, 'file'> & { url: string })[] = [];
+      const uploadedFiles: (Omit<FileMetadata, 'file' | 'id'> & { url: string })[] = [];
       let coverImageUrl = '';
 
-      // Upload cover image if provided
       if (coverImage) {
+        setUploadStatus('Uploading cover image...');
         const imageRef = ref(storage, `packs/${user.uid}/${Date.now()}_cover_${coverImage.name}`);
         await uploadBytes(imageRef, coverImage);
         coverImageUrl = await getDownloadURL(imageRef);
       }
 
-      // Upload each audio file with metadata
       for (let i = 0; i < fileMetadata.length; i++) {
+        setUploadStatus(`Uploading sample ${i + 1} of ${fileMetadata.length}...`);
         const metadata = fileMetadata[i];
         const storageRef = ref(storage, `samples/${user.uid}/${Date.now()}_${metadata.file.name}`);
         await uploadBytes(storageRef, metadata.file);
@@ -134,8 +153,8 @@ export default function Upload() {
         });
       }
 
-      // Save pack metadata to Firestore
-      const docRef: DocumentReference = await addDoc(collection(db, 'samplePacks'), {
+      setUploadStatus('Publishing your pack...');
+      const docRef = await addDoc(collection(db, 'samplePacks'), {
         name: packName,
         description,
         files: uploadedFiles,
@@ -149,9 +168,10 @@ export default function Upload() {
       setNewPackId(docRef.id);
     } catch (error) {
       console.error('Upload failed:', error);
-      alert('Upload failed. Please try again.');
+      setUploadError('Upload failed. Please check your connection and try again.');
     } finally {
       setUploading(false);
+      setUploadStatus('');
     }
   };
 
@@ -165,247 +185,218 @@ export default function Upload() {
 
   if (newPackId) {
     return (
-      <main className="flex-1 py-12 px-6 flex items-center justify-center min-h-[60vh]">
-        <div className="bg-gray-900 rounded-2xl p-12 border border-gray-800 max-w-xl w-full text-center shadow-xl">
-          <h1 className="text-4xl md:text-5xl font-bold text-brand-500 mb-6">Congratulations!</h1>
-          <p className="text-lg text-gray-200 mb-8">Your sample pack has been uploaded successfully.</p>
-          <a
-            href={`/packs/${newPackId}`}
-            className="inline-block bg-brand-500 hover:bg-brand-600 text-black font-bold px-8 py-4 rounded-full text-lg transition-all hover:shadow-lg hover:shadow-brand-500/50"
-          >
-            View Your Pack
-          </a>
+      <main className="flex flex-1 items-center justify-center px-6 py-16">
+        <div className="hero-panel w-full max-w-xl rounded-3xl p-8 text-center sm:p-12">
+          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-brand-400/30 bg-brand-500/15 text-3xl text-brand-300" aria-hidden="true">✓</div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-300">Upload complete</p>
+          <h1 className="mt-3 text-4xl font-bold text-white">Your sounds are live.</h1>
+          <p className="mt-4 text-gray-300">Your sample pack is ready for the community to discover.</p>
+          <Link href={`/packs/${newPackId}`} className="mt-8 inline-flex items-center gap-2 rounded-full bg-brand-400 px-7 py-3.5 text-sm font-bold text-black shadow-lg shadow-brand-500/20 transition hover:bg-brand-300">
+            View your pack <span aria-hidden="true">→</span>
+          </Link>
         </div>
       </main>
     );
   }
 
   return (
-    <main className="flex-1 py-12 px-6">
-      <div className="max-w-4xl mx-auto">
-        <h1 className="text-5xl font-bold mb-12 text-white">Upload Samples</h1>
-        <form onSubmit={handleSubmit} className="bg-gray-900 rounded-2xl p-8 border border-gray-800 space-y-8">
-          {/* Pack Info */}
-          <div className="space-y-6">
-            <div>
-              <label htmlFor="packName" className="block text-white mb-3 font-semibold">Pack Name</label>
-              <input
-                type="text"
-                id="packName"
-                value={packName}
-                onChange={(e) => setPackName(e.target.value)}
-                className="w-full px-4 py-3 bg-gray-800 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-700"
-                required
-              />
-            </div>
-            <div>
-              <label htmlFor="description" className="block text-white mb-3 font-semibold">Description</label>
-              <textarea
-                id="description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full px-4 py-3 bg-gray-800 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-700 h-24 resize-none"
-              />
-            </div>
-            <div>
-              <label className="block text-white mb-3 font-semibold">Pack Cover Image</label>
-              <div className="flex w-full justify-center">
-                <div className="relative">
-                  <div className="w-44 h-44 rounded-2xl bg-gray-800 flex items-center justify-center border-2 border-gray-700 relative">
-                    {imagePreview ? (
-                      <img src={imagePreview} alt="Cover preview" className="w-full h-full object-cover rounded-2xl" />
-                    ) : (
-                      <svg width="80" height="80" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-gray-500">
-                        <rect x="12" y="12" width="56" height="56" rx="16" fill="#23272b" />
-                        <path d="M28 56L40 38L52 56" stroke="#888" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-                        <circle cx="33" cy="33" r="4" fill="#888" />
-                      </svg>
-                    )}
-                    <input
-                      type="file"
-                      id="coverImage"
-                      accept="image/*"
-                      onChange={handleImageChange}
-                      className="absolute inset-0 opacity-0 cursor-pointer rounded-2xl"
-                      aria-label="Upload cover image"
-                    />
-                  </div>
+    <main className="flex-1 px-4 pb-20 pt-10 sm:px-6 sm:pt-14">
+      <div className="mx-auto max-w-6xl">
+        <div className="mb-9 max-w-2xl">
+          <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-brand-400">For the community</p>
+          <h1 className="text-4xl font-bold text-white sm:text-5xl">Drop your sounds.</h1>
+          <p className="mt-4 text-base leading-relaxed text-gray-400">Give your pack a name, add your samples, and make something worth sharing.</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <fieldset disabled={uploading} className="min-w-0 space-y-6">
+            <section className="rounded-3xl border border-gray-800 bg-gray-900/80 p-5 shadow-xl shadow-black/10 sm:p-7">
+              <div className="mb-7 flex items-start gap-4">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand-500/25 bg-brand-500/10 text-sm font-bold text-brand-300">01</span>
+                <div>
+                  <h2 className="text-xl font-bold text-white">Pack details</h2>
+                  <p className="mt-1 text-sm text-gray-400">Give your sounds a little personality.</p>
                 </div>
               </div>
-            </div>
-          </div>
-
-          {/* File Selection */}
-          <div>
-            <label className="block text-white mb-3 font-semibold">Select Audio Files</label>
-            <div className="relative w-full flex items-center justify-center">
-              <input
-                type="file"
-                id="files"
-                multiple
-                accept="audio/*"
-                onChange={handleFilesChange}
-                className="absolute inset-0 opacity-0 cursor-pointer rounded-2xl z-10"
-                required
-                aria-label="Upload audio files"
-              />
-              <label htmlFor="files" className="w-full flex items-center justify-center bg-gray-800 border-2 border-gray-700 hover:border-brand-500 text-brand-400 font-semibold py-8 rounded-2xl cursor-pointer transition-colors text-lg shadow-lg">
-                Click or drag to upload audio files
-              </label>
-            </div>
-          </div>
-
-          {/* File Metadata Editor */}
-          {fileMetadata.length > 0 && (
-            <div className="space-y-6 pt-6 border-t border-gray-700">
-              <h2 className="text-2xl font-bold text-white">Sample Metadata</h2>
-              {fileMetadata.map((metadata, index) => (
-                <div key={index} className="bg-gray-800 rounded-xl p-6 space-y-4">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-semibold text-brand-500">Sample {index + 1}</h3>
-                    <button
-                      type="button"
-                      onClick={() => removeFile(index)}
-                      className="text-red-500 hover:text-red-400 text-sm font-semibold"
-                    >
-                      Remove
-                    </button>
-                  </div>
-
-                  {/* File Name */}
+              <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_180px]">
+                <div className="space-y-5">
                   <div>
-                    <label className="block text-white mb-2 font-semibold text-sm">File Name</label>
-                    <input
-                      type="text"
-                      value={metadata.name}
-                      onChange={(e) => updateFileMetadata(index, 'name', e.target.value)}
-                      className="w-full px-3 py-2 bg-gray-700 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-600 text-sm"
-                    />
+                    <label htmlFor="packName" className={labelClass}>Pack name <span className="text-brand-400">*</span></label>
+                    <input id="packName" value={packName} onChange={(e) => setPackName(e.target.value)} placeholder="e.g. Midnight drum kit" className={fieldClass} required />
                   </div>
-
-                  {/* Genre */}
                   <div>
-                    <label className="block text-white mb-2 font-semibold text-sm">Genre</label>
-                    <select
-                      value={metadata.genre}
-                      onChange={(e) => updateFileMetadata(index, 'genre', e.target.value)}
-                      className="w-full px-3 py-2 bg-gray-700 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-600 text-sm"
-                    >
-                      <option value="">Select a genre...</option>
-                      {GENRE_OPTIONS.map(g => (
-                        <option key={g} value={g}>{g}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Sample Type */}
-                  <div>
-                    <label className="block text-white mb-2 font-semibold text-sm">Sample Type</label>
-                    <div className="flex gap-4">
-                      <label className="flex items-center text-white cursor-pointer">
-                        <input
-                          type="radio"
-                          name={`type-${index}`}
-                          value="loop"
-                          checked={metadata.type === 'loop'}
-                          onChange={() => updateFileMetadata(index, 'type', 'loop')}
-                          className="mr-2"
-                        />
-                        Loop
-                      </label>
-                      <label className="flex items-center text-white cursor-pointer">
-                        <input
-                          type="radio"
-                          name={`type-${index}`}
-                          value="one-shot"
-                          checked={metadata.type === 'one-shot'}
-                          onChange={() => updateFileMetadata(index, 'type', 'one-shot')}
-                          className="mr-2"
-                        />
-                        One-Shot
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Instrument (only for one-shots) */}
-                  {metadata.type === 'one-shot' && (
-                    <div>
-                      <label className="block text-white mb-2 font-semibold text-sm">Instrument</label>
-                      <select
-                        value={metadata.instrument}
-                        onChange={e => updateFileMetadata(index, 'instrument', e.target.value)}
-                        className="w-full px-3 py-2 bg-gray-700 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-600 text-sm"
-                      >
-                        <option value="">Select an instrument...</option>
-                        {INSTRUMENT_OPTIONS.map(inst => (
-                          <option key={inst} value={inst}>{inst}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* Key */}
-                  <div>
-                    <label className="block text-white mb-2 font-semibold text-sm">Key</label>
-                    <select
-                      value={metadata.key}
-                      onChange={(e) => updateFileMetadata(index, 'key', e.target.value)}
-                      className="w-full px-3 py-2 bg-gray-700 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-600 text-sm"
-                    >
-                      <option value="">Select a key...</option>
-                      {KEY_OPTIONS.map(k => (
-                        <option key={k} value={k}>{k}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* BPM (only for loops) */}
-                  {metadata.type === 'loop' && (
-                    <div>
-                      <label className="block text-white mb-2 font-semibold text-sm">BPM</label>
-                      <input
-                        type="number"
-                        value={metadata.bpm}
-                        onChange={(e) => updateFileMetadata(index, 'bpm', e.target.value)}
-                        placeholder="e.g. 120"
-                        className="w-full px-3 py-2 bg-gray-700 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 border border-gray-600 text-sm"
-                      />
-                    </div>
-                  )}
-
-                  {/* Emotions */}
-                  <div>
-                    <label className="block text-white mb-3 font-semibold text-sm">Emotional Tags</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {EMOTION_OPTIONS.map(emotion => (
-                        <button
-                          key={emotion}
-                          type="button"
-                          onClick={() => toggleEmotion(index, emotion)}
-                          className={`px-3 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                            metadata.emotions.includes(emotion)
-                              ? 'bg-brand-500 text-black'
-                              : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                          }`}
-                        >
-                          {emotion}
-                        </button>
-                      ))}
-                    </div>
+                    <label htmlFor="description" className={labelClass}>Description <span className="font-normal text-gray-500">· Optional</span></label>
+                    <textarea id="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What kind of sounds are inside?" rows={4} className={`${fieldClass} resize-y`} />
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+                <div>
+                  <span className={labelClass}>Cover art <span className="font-normal text-gray-500">· Optional</span></span>
+                  <label htmlFor="coverImage" className="group relative flex aspect-square cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed border-gray-600 bg-black/30 text-center transition hover:border-brand-400 hover:bg-brand-500/5 focus-within:ring-2 focus-within:ring-brand-400">
+                    {imagePreview ? (
+                      // Local object URLs cannot use Next.js image optimization.
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imagePreview} alt="Cover preview" className="h-full w-full object-cover" />
+                    ) : (
+                      <>
+                        <svg aria-hidden="true" className="mb-3 h-8 w-8 text-brand-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m4 17 5-5 4 4 2-2 5 5" /></svg>
+                        <span className="text-sm font-semibold text-gray-200">Add cover art</span>
+                        <span className="mt-1 text-xs text-gray-500">Choose an image</span>
+                      </>
+                    )}
+                    <input id="coverImage" type="file" accept="image/*" onChange={handleImageChange} className="sr-only" />
+                  </label>
+                  {imagePreview && (
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                      <label htmlFor="coverImage" className="cursor-pointer font-semibold text-brand-300 hover:text-brand-200">Change</label>
+                      <button type="button" onClick={() => { setCoverImage(null); setImagePreview(''); }} className="text-gray-400 hover:text-white">Remove</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
 
-          {/* Submit Button */}
-          <button
-            type="submit"
-            disabled={uploading || fileMetadata.length === 0}
-            className="w-full bg-brand-500 hover:bg-brand-600 disabled:bg-gray-600 text-black font-semibold py-3 px-4 rounded-lg transition-colors"
-          >
-            {uploading ? 'Uploading...' : `Upload Pack (${fileMetadata.length} ${fileMetadata.length === 1 ? 'sample' : 'samples'})`}
-          </button>
+            <section className="rounded-3xl border border-gray-800 bg-gray-900/80 p-5 shadow-xl shadow-black/10 sm:p-7">
+              <div className="mb-7 flex items-start gap-4">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand-500/25 bg-brand-500/10 text-sm font-bold text-brand-300">02</span>
+                <div>
+                  <h2 className="text-xl font-bold text-white">Add your samples</h2>
+                  <p className="mt-1 text-sm text-gray-400">Bring the loops and one-shots you want to share.</p>
+                </div>
+              </div>
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+                onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+                className={`rounded-2xl border border-dashed p-6 text-center transition sm:p-8 ${dragging ? 'border-brand-400 bg-brand-500/15' : 'border-gray-600 bg-black/20 hover:border-brand-500/60'}`}
+              >
+                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-brand-500/20 bg-brand-500/10 text-brand-300">
+                  <svg aria-hidden="true" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4m-4 4 4-4 4 4" /><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+                </div>
+                <p className="font-semibold text-white">Drop audio files here</p>
+                <p className="mt-1 text-sm text-gray-400">or choose files from your device</p>
+                <label htmlFor="files" className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-full border border-gray-600 bg-gray-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:border-brand-400 hover:bg-gray-700 focus-within:ring-2 focus-within:ring-brand-400">
+                  <span aria-hidden="true">+</span> Choose audio files
+                  <input id="files" type="file" multiple accept="audio/*" onChange={handleFilesChange} className="sr-only" />
+                </label>
+                <p className="mt-4 text-xs text-gray-500">Audio files under 100 MB each · Add multiple files at once</p>
+              </div>
+              {fileError && <p role="alert" className="mt-3 text-sm text-red-400">{fileError}</p>}
+
+              {fileMetadata.length > 0 && (
+                <div className="mt-7">
+                  <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-bold text-white">Your samples <span className="ml-1 text-brand-300">{fileMetadata.length}</span></h3>
+                    <p className="text-xs text-gray-400">Open a sample to edit its details and tags</p>
+                  </div>
+                  <div className="space-y-3">
+                    {fileMetadata.map((metadata, index) => (
+                      <div key={metadata.id} className="overflow-hidden rounded-2xl border border-gray-700 bg-black/25">
+                        <details className="group">
+                          <summary className="flex cursor-pointer list-none items-center gap-3 p-4 [&::-webkit-details-marker]:hidden">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-500/10 text-brand-300" aria-hidden="true">♪</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold text-white">{metadata.name || metadata.file.name}</span>
+                              <span className="mt-1 block text-xs text-gray-400">{formatFileSize(metadata.file.size)} · {metadata.type === 'loop' ? 'Loop' : 'One-shot'}</span>
+                            </span>
+                            <span className="text-xs font-semibold text-brand-300">Edit details</span>
+                            <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-400 transition group-open:rotate-180" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m5 7.5 5 5 5-5" /></svg>
+                          </summary>
+                          <div className="space-y-5 border-t border-gray-800 p-4 sm:p-5">
+                            <div>
+                              <label htmlFor={`name-${metadata.id}`} className={labelClass}>Sample name</label>
+                              <input id={`name-${metadata.id}`} value={metadata.name} onChange={(e) => updateFileMetadata(index, 'name', e.target.value)} className={fieldClass} />
+                            </div>
+                            <fieldset>
+                              <legend className={labelClass}>Sample type</legend>
+                              <div className="grid grid-cols-2 gap-2">
+                                {(['one-shot', 'loop'] as const).map(type => (
+                                  <label key={type} className={`cursor-pointer rounded-xl border px-4 py-3 text-center text-sm font-semibold transition focus-within:ring-2 focus-within:ring-brand-400 ${metadata.type === type ? 'border-brand-400 bg-brand-500/15 text-brand-200' : 'border-gray-700 bg-gray-900 text-gray-400 hover:border-gray-500'}`}>
+                                    <input type="radio" name={`type-${metadata.id}`} value={type} checked={metadata.type === type} onChange={() => updateFileMetadata(index, 'type', type)} className="sr-only" />
+                                    {type === 'loop' ? 'Loop' : 'One-shot'}
+                                  </label>
+                                ))}
+                              </div>
+                            </fieldset>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                              <div>
+                                <label htmlFor={`genre-${metadata.id}`} className={labelClass}>Genre</label>
+                                <select id={`genre-${metadata.id}`} value={metadata.genre} onChange={(e) => updateFileMetadata(index, 'genre', e.target.value)} className={fieldClass}>
+                                  <option value="">Select a genre</option>
+                                  {GENRE_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
+                                </select>
+                              </div>
+                              {metadata.type === 'one-shot' ? (
+                                <div>
+                                  <label htmlFor={`instrument-${metadata.id}`} className={labelClass}>Instrument</label>
+                                  <select id={`instrument-${metadata.id}`} value={metadata.instrument} onChange={(e) => updateFileMetadata(index, 'instrument', e.target.value)} className={fieldClass}>
+                                    <option value="">Select an instrument</option>
+                                    {INSTRUMENT_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
+                                  </select>
+                                </div>
+                              ) : (
+                                <div>
+                                  <label htmlFor={`bpm-${metadata.id}`} className={labelClass}>BPM</label>
+                                  <input id={`bpm-${metadata.id}`} type="number" value={metadata.bpm} onChange={(e) => updateFileMetadata(index, 'bpm', e.target.value)} placeholder="e.g. 120" className={fieldClass} />
+                                </div>
+                              )}
+                              <div>
+                                <label htmlFor={`key-${metadata.id}`} className={labelClass}>Key</label>
+                                <select id={`key-${metadata.id}`} value={metadata.key} onChange={(e) => updateFileMetadata(index, 'key', e.target.value)} className={fieldClass}>
+                                  <option value="">Select a key</option>
+                                  {KEY_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
+                                </select>
+                              </div>
+                            </div>
+                            <div>
+                              <p className={labelClass}>Mood <span className="font-normal text-gray-500">· Choose any</span></p>
+                              <div className="flex flex-wrap gap-2">
+                                {EMOTION_OPTIONS.map(emotion => (
+                                  <button key={emotion} type="button" aria-pressed={metadata.emotions.includes(emotion)} onClick={() => toggleEmotion(index, emotion)} className={`rounded-full border px-3.5 py-2 text-xs font-semibold ${metadata.emotions.includes(emotion) ? 'border-brand-400 bg-brand-500/20 text-brand-200' : 'border-gray-700 text-gray-400 hover:border-gray-500 hover:text-white'}`}>
+                                    {emotion}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <button type="button" onClick={() => setFileMetadata(prev => prev.filter(item => item.id !== metadata.id))} className="rounded-lg px-1 py-1 text-sm font-semibold text-red-400 hover:text-red-300">Remove sample</button>
+                          </div>
+                        </details>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          </fieldset>
+
+          <aside className="lg:sticky lg:top-28">
+            <div className="overflow-hidden rounded-3xl border border-brand-500/20 bg-gray-900/90 p-6 shadow-xl shadow-black/20">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-400">Ready to share</p>
+              <h2 className="mt-2 text-xl font-bold text-white">Your pack</h2>
+              <div className="mt-6 flex items-center gap-4">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brand-400/20 bg-gradient-to-br from-brand-700 to-brand-950 text-2xl text-brand-200">
+                  {imagePreview ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={imagePreview} alt="" className="h-full w-full object-cover" />
+                  ) : <span aria-hidden="true">♪</span>}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-white">{packName.trim() || 'Untitled pack'}</p>
+                  <p className="mt-1 text-sm text-gray-400">{fileMetadata.length} {fileMetadata.length === 1 ? 'sample' : 'samples'}</p>
+                </div>
+              </div>
+              <div className="mt-6 space-y-3 border-t border-gray-800 pt-5 text-sm text-gray-400">
+                <p className="flex items-center justify-between gap-3"><span>Pack name</span><span className={packName.trim() ? 'text-brand-300' : 'text-gray-500'}>{packName.trim() ? 'Added' : 'Required'}</span></p>
+                <p className="flex items-center justify-between gap-3"><span>Audio files</span><span className={fileMetadata.length ? 'text-brand-300' : 'text-gray-500'}>{fileMetadata.length ? 'Added' : 'Required'}</span></p>
+                <p className="flex items-center justify-between gap-3"><span>Cover art</span><span className="text-gray-500">{coverImage ? 'Added' : 'Optional'}</span></p>
+              </div>
+              <p className="mt-6 text-xs leading-relaxed text-gray-400">Only upload sounds you own or have the right to share under the Co-Drop sample license.</p>
+              {uploadError && <p role="alert" className="mt-4 text-sm text-red-400">{uploadError}</p>}
+              <button type="submit" disabled={uploading || fileMetadata.length === 0} className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-brand-400 px-5 py-3.5 text-sm font-bold text-black shadow-lg shadow-brand-500/15 hover:bg-brand-300 disabled:opacity-40">
+                {uploading ? 'Uploading...' : 'Publish pack'} {!uploading && <span aria-hidden="true">→</span>}
+              </button>
+              {uploading && <p role="status" className="mt-3 text-center text-xs text-gray-400">{uploadStatus}</p>}
+            </div>
+          </aside>
         </form>
       </div>
     </main>
