@@ -17,8 +17,10 @@ interface Sample {
   genre?: string;
   type?: string;
   key?: string;
+  keyMode?: string;
   bpm?: string;
   emotions?: string[];
+  instrument?: string;
 }
 
 interface SampleFile {
@@ -27,8 +29,10 @@ interface SampleFile {
   genre?: string;
   type?: string;
   key?: string;
+  keyMode?: string;
   bpm?: string;
   emotions?: string[];
+  instrument?: string;
 }
 
 interface SamplePack {
@@ -67,8 +71,10 @@ export default function Browse() {
               genre: file.genre,
               type: file.type,
               key: file.key,
+              keyMode: file.keyMode,
               bpm: file.bpm,
               emotions: file.emotions,
+              instrument: file.instrument,
             });
           });
         });
@@ -96,7 +102,7 @@ export default function Browse() {
   const visibleSamples = filterSamples(samples, filters).filter((sample) => {
     if (terms.length === 0) return true;
     const haystack = [
-      sample.fileName, sample.packName, sample.uploaderName, sample.genre, sample.type, sample.key, sample.bpm,
+      sample.fileName, sample.packName, sample.uploaderName, sample.genre, sample.type, sample.key, sample.keyMode, sample.instrument, sample.bpm,
       ...(sample.emotions || []),
     ].filter(Boolean).join(' ').toLowerCase();
     return terms.every((t) => haystack.includes(t));
@@ -196,7 +202,12 @@ export default function Browse() {
                       )}
                       {sample.key && (
                         <span className="text-xs bg-purple-900 text-purple-200 px-2 py-1 rounded">
-                          {sample.key}
+                          {sample.key}{sample.keyMode ? ` ${sample.keyMode}` : ''}
+                        </span>
+                      )}
+                      {sample.instrument && (
+                        <span className="text-xs bg-orange-900 text-orange-200 px-2 py-1 rounded">
+                          {sample.instrument}
                         </span>
                       )}
                       {sample.type === 'loop' && sample.bpm && (

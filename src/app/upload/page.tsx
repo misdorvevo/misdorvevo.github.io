@@ -15,6 +15,7 @@ interface FileMetadata {
   genre: string;
   type: 'loop' | 'one-shot';
   key: string;
+  keyMode: string;
   bpm: string;
   emotions: string[];
   instrument?: string;
@@ -94,6 +95,7 @@ export default function Upload() {
         genre: '',
         type: 'one-shot',
         key: '',
+        keyMode: '',
         bpm: '',
         emotions: [],
         instrument: '',
@@ -147,9 +149,10 @@ export default function Upload() {
           genre: metadata.genre,
           type: metadata.type,
           key: metadata.key,
+          keyMode: metadata.keyMode,
           bpm: metadata.type === 'loop' ? metadata.bpm : '',
           emotions: metadata.emotions,
-          instrument: metadata.type === 'one-shot' ? metadata.instrument || '' : '',
+          instrument: metadata.instrument || '',
         });
       }
 
@@ -325,25 +328,34 @@ export default function Upload() {
                                   {GENRE_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
                                 </select>
                               </div>
-                              {metadata.type === 'one-shot' ? (
-                                <div>
-                                  <label htmlFor={`instrument-${metadata.id}`} className={labelClass}>Instrument</label>
-                                  <select id={`instrument-${metadata.id}`} value={metadata.instrument} onChange={(e) => updateFileMetadata(index, 'instrument', e.target.value)} className={fieldClass}>
-                                    <option value="">Select an instrument</option>
-                                    {INSTRUMENT_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
-                                  </select>
-                                </div>
-                              ) : (
+                              <div>
+                                <label htmlFor={`instrument-${metadata.id}`} className={labelClass}>Instrument</label>
+                                <select id={`instrument-${metadata.id}`} value={metadata.instrument} onChange={(e) => updateFileMetadata(index, 'instrument', e.target.value)} className={fieldClass}>
+                                  <option value="">Select an instrument</option>
+                                  {INSTRUMENT_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
+                                </select>
+                              </div>
+                              {metadata.type === 'loop' && (
                                 <div>
                                   <label htmlFor={`bpm-${metadata.id}`} className={labelClass}>BPM</label>
                                   <input id={`bpm-${metadata.id}`} type="number" value={metadata.bpm} onChange={(e) => updateFileMetadata(index, 'bpm', e.target.value)} placeholder="e.g. 120" className={fieldClass} />
                                 </div>
                               )}
+                            </div>
+                            <div className="grid gap-4 sm:grid-cols-2">
                               <div>
                                 <label htmlFor={`key-${metadata.id}`} className={labelClass}>Key</label>
                                 <select id={`key-${metadata.id}`} value={metadata.key} onChange={(e) => updateFileMetadata(index, 'key', e.target.value)} className={fieldClass}>
                                   <option value="">Select a key</option>
                                   {KEY_OPTIONS.map(value => <option key={value} value={value}>{value}</option>)}
+                                </select>
+                              </div>
+                              <div>
+                                <label htmlFor={`keyMode-${metadata.id}`} className={labelClass}>Key mode</label>
+                                <select id={`keyMode-${metadata.id}`} value={metadata.keyMode} onChange={(e) => updateFileMetadata(index, 'keyMode', e.target.value)} className={fieldClass}>
+                                  <option value="">Select a mode</option>
+                                  <option value="Major">Major</option>
+                                  <option value="Minor">Minor</option>
                                 </select>
                               </div>
                             </div>

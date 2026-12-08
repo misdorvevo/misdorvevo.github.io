@@ -5,12 +5,14 @@ import { useState, useRef, useEffect } from 'react';
 const GENRE_OPTIONS = ['Electronic', 'Hip-Hop', 'Ambient', 'Techno', 'House', 'Experimental', 'Pop', 'Other'];
 const TYPE_OPTIONS = ['Sample', 'Synthesizer', 'Keys and Piano', 'Noise', 'Drums', 'Percussion', 'Bass', 'Guitar', 'Strings', 'Brass', 'Woodwinds', 'Vocal', 'FX', 'Pluck', 'Pad', 'Lead', 'Arp', 'Bell', 'Mallet', 'Organ', 'Other'];
 const KEY_OPTIONS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const KEY_MODE_OPTIONS = ['Major', 'Minor'];
 const EMOTION_OPTIONS = ['Dark', 'Bright', 'Energetic', 'Calm', 'Aggressive', 'Peaceful', 'Uplifting', 'Melancholic'];
 
 export interface Filters {
   genre: string;
   type: string;
   key: string;
+  keyMode: string;
   emotion: string;
   bpmMode: 'off' | 'range' | 'exact';
   bpmMin: number;
@@ -22,6 +24,7 @@ export const DEFAULT_FILTERS: Filters = {
   genre: '',
   type: '',
   key: '',
+  keyMode: '',
   emotion: '',
   bpmMode: 'off',
   bpmMin: 60,
@@ -221,13 +224,14 @@ interface SampleFiltersProps {
 
 export default function SampleFilters({ filters, onChange }: SampleFiltersProps) {
   const update = (partial: Partial<Filters>) => onChange({ ...filters, ...partial });
-  const hasActive = filters.genre || filters.type || filters.key || filters.emotion || filters.bpmMode !== 'off';
+  const hasActive = filters.genre || filters.type || filters.key || filters.keyMode || filters.emotion || filters.bpmMode !== 'off';
 
   return (
     <div className="flex flex-wrap items-center gap-2 mb-6">
       <FilterDropdown label="Genre" value={filters.genre} options={GENRE_OPTIONS} onChange={v => update({ genre: v })} />
       <FilterDropdown label="Type" value={filters.type} options={TYPE_OPTIONS} onChange={v => update({ type: v })} />
       <FilterDropdown label="Key" value={filters.key} options={KEY_OPTIONS} onChange={v => update({ key: v })} />
+      <FilterDropdown label="Mode" value={filters.keyMode} options={KEY_MODE_OPTIONS} onChange={v => update({ keyMode: v })} />
       <FilterDropdown label="Mood" value={filters.emotion} options={EMOTION_OPTIONS} onChange={v => update({ emotion: v })} />
       <BpmFilter
         bpmMode={filters.bpmMode}
@@ -248,7 +252,7 @@ export default function SampleFilters({ filters, onChange }: SampleFiltersProps)
   );
 }
 
-export function filterSamples<T extends { genre?: string; type?: string; key?: string; bpm?: string; emotions?: string[] }>(
+export function filterSamples<T extends { genre?: string; type?: string; key?: string; keyMode?: string; bpm?: string; emotions?: string[] }>(
   samples: T[],
   filters: Filters
 ): T[] {
@@ -256,6 +260,7 @@ export function filterSamples<T extends { genre?: string; type?: string; key?: s
     if (filters.genre && s.genre !== filters.genre) return false;
     if (filters.type && s.type !== filters.type) return false;
     if (filters.key && s.key !== filters.key) return false;
+    if (filters.keyMode && s.keyMode !== filters.keyMode) return false;
     if (filters.emotion && !(s.emotions || []).includes(filters.emotion)) return false;
     if (filters.bpmMode !== 'off' && s.bpm) {
       const bpm = parseInt(s.bpm, 10);
